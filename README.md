@@ -1,2 +1,1 @@
-# mineswitch2-fabric
-Experimental Switch 2 port of MineSwitch for Minecraft Java 1.21.1 with Fabric and PC-side Modrinth modpack import.
+Based on https://github.com/gentooenjoyer123/mineswitch. This experimental Switch 2 port runs Minecraft Java 1.21.1 with Fabric and imports Modrinth packs on a PC. On my Switch 2, the client generated and entered the demo world at roughly 0.5 FPS. The current priorities are performance and handheld screen scaling.
