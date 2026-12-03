@@ -1,0 +1,68 @@
+diff --git a/runtime/configure-horizon.sh b/runtime/configure-horizon.sh
+--- a/runtime/configure-horizon.sh
++++ b/runtime/configure-horizon.sh
+@@ -84,8 +84,16 @@
+ done
+ 
+ export PATH="$DEVKITA64/bin:$DEVKITPRO/tools/bin:$PATH"
+-target_flags="-march=armv8-a -mtune=cortex-a57 -mtp=soft -fPIC -ftls-model=local-exec -D__SWITCH__ -I$DEVKITPRO/libnx/include"
+-target_ldflags="-specs=$DEVKITPRO/libnx/switch.specs -L$DEVKITPRO/libnx/lib -lnx"
++sdk_dir="$DEVKITPRO/libnx"
++sdk_lib="-lnx"
++target_cpu="-march=armv8-a -mtune=cortex-a57"
++if [[ -n ${MINESWITCH_SWITCH2_CPU:-} ]]; then
++  sdk_dir="$DEVKITPRO/libounce"
++  sdk_lib="-lounce_core"
++  target_cpu="$MINESWITCH_SWITCH2_CPU -D__SWITCH2__"
++fi
++target_flags="$target_cpu -mtp=soft -fPIC -ftls-model=local-exec -D__SWITCH__ -I$sdk_dir/include"
++target_ldflags="-specs=$sdk_dir/switch.specs -L$sdk_dir/lib $sdk_lib"
+ 
+ # OpenJDK's Boot JDK detector rejects the "Picked up _JAVA_OPTIONS" banner.
+ # Keep the inherited six-CPU affinity/nice limit, and express JVM options via
+diff --git a/vm-probe/bootstrap-libffi.py b/vm-probe/bootstrap-libffi.py
+--- a/vm-probe/bootstrap-libffi.py
++++ b/vm-probe/bootstrap-libffi.py
+@@ -54,17 +54,22 @@
+ 
+ def main():
+     root = Path(__file__).resolve().parent.parent
+-    work = root / ".research" / "vm-probe-libffi"
++    switch2_cpu = os.environ.get("MINESWITCH_SWITCH2_CPU", "")
++    work = root / ".research" / ("vm-probe-libffi-switch2" if switch2_cpu else "vm-probe-libffi")
+     source = work / f"libffi-{VERSION}"
+     build = work / "build"
+     stage = work / "stage"
+     stamp = work / "build-manifest.json"
+     devkitpro = Path(os.environ.get("DEVKITPRO", root / ".toolchain/opt/devkitpro")).resolve()
+     devkita64 = Path(os.environ.get("DEVKITA64", devkitpro / "devkitA64")).resolve()
+-    specs = devkitpro / "libnx/switch.specs"
+-    libnx = devkitpro / "libnx/lib/libnx.a"
++    sdk_dir = devkitpro / ("libounce" if switch2_cpu else "libnx")
++    specs = sdk_dir / "switch.specs"
++    libnx = sdk_dir / "lib" / ("libounce_core.a" if switch2_cpu else "libnx.a")
++    cflags = CFLAGS
++    if switch2_cpu:
++        cflags = f"-O2 {switch2_cpu} -D__SWITCH__ -D__SWITCH2__ -mtp=soft -fPIC -ftls-model=local-exec"
+     if not specs.is_file() or not libnx.is_file():
+-        raise SystemExit(f"libnx is missing under {devkitpro}; run scripts/bootstrap-toolchain.py.")
++        raise SystemExit(f"Missing target library or compiler specs in {sdk_dir}.")
+ 
+     env = os.environ.copy()
+     env.update({
+@@ -75,11 +80,11 @@
+         "CXX": "aarch64-none-elf-g++",
+         "AR": "aarch64-none-elf-ar",
+         "RANLIB": "aarch64-none-elf-ranlib",
+-        "CFLAGS": CFLAGS,
+-        "CXXFLAGS": CFLAGS,
++        "CFLAGS": cflags,
++        "CXXFLAGS": cflags,
+         "CPPFLAGS": "",
+-        "LDFLAGS": f"-specs={specs} -L{devkitpro}/libnx/lib",
+-        "LIBS": "-lnx",
++        "LDFLAGS": f"-specs={specs} -L{sdk_dir}/lib",
++        "LIBS": "-lounce_core" if switch2_cpu else "-lnx",
+         "CONFIG_SITE": "/dev/null",
+         "LC_ALL": "C",
+     })

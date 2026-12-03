@@ -1,0 +1,16 @@
+diff --git a/runtime/build-image.py b/runtime/build-image.py
+--- a/runtime/build-image.py
++++ b/runtime/build-image.py
+@@ -160,7 +160,11 @@
+         for phase, suffix in (("Copy", "copy"), ("Gendata", "gendata"), ("Lib", "libs-only")):
+             if (SOURCE / "make/modules" / name / f"{phase}.gmk").is_file():
+                 targets.append(f"{name}-{suffix}")
+-    run(ROOT / "runtime/build-horizon.sh", *targets)
++    # An OpenJDK invocation with any -only goal suppresses prerequisites for
++    # every goal. Generate the host tools and data before the library-only run.
++    run(ROOT / "runtime/build-horizon.sh", *(t for t in targets if not t.endswith("-only")))
++    if libraries := [t for t in targets if t.endswith("-only")]:
++        run(ROOT / "runtime/build-horizon.sh", *libraries)
+     with build_lock(), tempfile.TemporaryDirectory(prefix=".image-stage.", dir=GENERATED) as temporary:
+         stage = Path(temporary)
+         (stage / "jmods").mkdir()

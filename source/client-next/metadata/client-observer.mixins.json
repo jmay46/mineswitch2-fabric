@@ -1,0 +1,5 @@
+{
+  "required": true, "minVersion": "0.8.7", "compatibilityLevel": "JAVA_21",
+  "package": "wonderworks.client.mixin", "client": ["Title", "World", "Present", "Save"],
+  "injectors": {"defaultRequire": 1}
+}

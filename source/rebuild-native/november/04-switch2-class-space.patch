@@ -1,0 +1,13 @@
+diff --git a/runtime/launcher/main.c b/runtime/launcher/main.c
+--- a/runtime/launcher/main.c
++++ b/runtime/launcher/main.c
+@@ -310,8 +310,8 @@
+            the port can reserve class space at a fixed address. */
+         #ifndef MINESWITCH_SWITCH2_PROBE
+         {.optionString="-XX:+UseCompressedOops"},
++        #endif
+         {.optionString="-XX:-UseCompressedClassPointers"},
+-        #endif
+         {.optionString="-Djava.home=" MINESWITCH_APP_HOME "/runtime"},
+         {.optionString="-Djava.io.tmpdir=" MINESWITCH_APP_HOME "/tmp"},
+         {.optionString="-Duser.home=" MINESWITCH_APP_HOME},

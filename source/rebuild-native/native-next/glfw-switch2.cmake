@@ -1,0 +1,15 @@
+# The devkitPro GLFW fork tests UNIX before NINTENDO_SWITCH. Keep its console
+# backend and the static EGL implementation selected for this cross build.
+set(CMAKE_SYSTEM_NAME Generic)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(CMAKE_C_COMPILER "$ENV{DEVKITA64}/bin/aarch64-none-elf-gcc")
+set(CMAKE_AR "$ENV{DEVKITA64}/bin/aarch64-none-elf-ar")
+set(CMAKE_RANLIB "$ENV{DEVKITA64}/bin/aarch64-none-elf-ranlib")
+set(CMAKE_FIND_ROOT_PATH "$ENV{LWJGL_EGL_PREFIX}" "$ENV{DEVKITPRO}/libounce" "$ENV{DEVKITA64}/aarch64-none-elf")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(CMAKE_C_FLAGS_INIT "$ENV{LWJGL_SWITCH2_CPU} -D__SWITCH__ -D__SWITCH2__ -D_GNU_SOURCE -mtp=soft -fPIC -ftls-model=local-exec -ffunction-sections -fdata-sections -I$ENV{LWJGL_EGL_PREFIX}/include -I$ENV{DEVKITPRO}/libounce/include")
+set(NINTENDO_SWITCH ON CACHE BOOL "Select GLFW's NWindow/EGL backend")

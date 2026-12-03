@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1, "id": "switch_client_observer", "version": "0.1.0",
+  "name": "Switch client observer", "environment": "client",
+  "description": "Records title and single-player world frames and successful world saves.",
+  "entrypoints": {"client": ["wonderworks.client.Observer"]},
+  "mixins": [{"config": "client-observer.mixins.json", "environment": "client"}],
+  "depends": {"minecraft": "1.21.1", "fabricloader": "0.16.14", "java": ">=21"}
+}

@@ -1,0 +1,270 @@
+diff --git a/runtime/launcher/Makefile b/runtime/launcher/Makefile
+--- a/runtime/launcher/Makefile
++++ b/runtime/launcher/Makefile
+@@ -3,13 +3,21 @@
+ DEVKITA64 ?= $(DEVKITPRO)/devkitA64
+ REGISTRY ?= $(ROOT)/runtime/generated/native_registry.c
+ ROMFS ?= $(ROOT)/runtime/generated/romfs
++APP_MODE ?= probe
++ifeq ($(APP_MODE),switch2-probe)
++.DEFAULT_GOAL := all
++include $(DEVKITPRO)/libounce/switch2_rules
++BUILD ?= $(CURDIR)/build-switch2-probe
++OUTPUT ?= $(CURDIR)/mineswitch2-probe
++else
+ BUILD ?= $(CURDIR)/build
+ OUTPUT ?= $(CURDIR)/mineswitch-jvm
+-APP_MODE ?= probe
++LIBNX ?= $(DEVKITPRO)/libnx
++endif
+ GRAPHICS_BACKEND ?= nouveau
+ ALLOCATOR_BACKEND ?= newlib
+ APP_VERSION := 0.1.0
+-APP_ICON := $(DEVKITPRO)/libnx/default_icon.jpg
++APP_ICON := $(LIBNX)/default_icon.jpg
+ include $(dir $(REGISTRY))/native-archives.mk
+ MINESWITCH_JVM_VARIANT ?= zero
+ JDK_BUILD ?= $(if $(MINESWITCH_JDK_BUILD),$(MINESWITCH_JDK_BUILD),$(ROOT)/.upstream/openjdk21/build/horizon-aarch64-zero-release)
+@@ -17,8 +25,12 @@
+ CXX := $(DEVKITA64)/bin/aarch64-none-elf-g++
+ TOOLS := $(DEVKITPRO)/tools/bin
+ PORTLIBS := $(DEVKITPRO)/portlibs/switch
++ifeq ($(APP_MODE),switch2-probe)
++ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE -ftls-model=local-exec
++else
+ ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -ftls-model=local-exec
+-INCLUDES := -I$(DEVKITPRO)/libnx/include -I$(PORTLIBS)/include \
++endif
++INCLUDES := -I$(LIBNX)/include -I$(PORTLIBS)/include \
+  -I$(JDK_BUILD)/support/modules_include/java.base \
+  -I$(JDK_BUILD)/support/modules_include/java.base/horizon \
+  -I$(ROOT)/.upstream/openjdk21/src/hotspot/os/horizon
+@@ -30,6 +42,12 @@
+ else ifeq ($(APP_MODE),probe)
+ CFLAGS += -DMINESWITCH_DEFAULT_GAME=0
+ APP_TITLE := MineSwitch Java 21
++else ifeq ($(APP_MODE),switch2-probe)
++ifneq ($(MINESWITCH_JVM_VARIANT),zero)
++$(error The Switch 2 headless probe requires the Zero interpreter)
++endif
++CFLAGS := $(CPPFLAGS) $(CFLAGS) -DMINESWITCH_DEFAULT_GAME=0 -DMINESWITCH_SWITCH2_PROBE=1
++APP_TITLE := MineSwitch 2 Java Probe
+ else ifeq ($(APP_MODE),launcher)
+ CFLAGS += -DMINESWITCH_DEFAULT_GAME=0 -DMINESWITCH_FRONTEND=1 -I$(ROOT)/launcher/include
+ APP_TITLE := MineSwitch
+@@ -45,7 +63,7 @@
+ else
+ $(error Unsupported JVM variant: $(MINESWITCH_JVM_VARIANT))
+ endif
+-LDFLAGS := $(ARCH) -specs=$(DEVKITPRO)/libnx/switch.specs \
++LDFLAGS := $(ARCH) -specs=$(LIBNX)/switch.specs \
+  -Wl,-Map,$(OUTPUT).map -Wl,--gc-sections -Wl,--no-undefined -Wl,--wrap=exit -Wl,--wrap=_exit
+ ifeq ($(MINESWITCH_JVM_VARIANT),server)
+ # Demand the native HotSpot strong entry from libjvm before SDK's weak default.
+@@ -69,12 +87,24 @@
+ endif
+ # Pull the audited allocator overlay before the SDK's automatic libc scan.
+ LDFLAGS += -Wl,-u,_malloc_r,-u,_realloc_r,-u,_memalign_r
++ifeq ($(APP_MODE),switch2-probe)
++# Keep the existing audited newlib allocator. libounce's default archive
++# includes a different allocator; libounce_core exposes the same SDK APIs.
++SDKLIBS := $(MINESWITCH_LIBFFI)/lib/libffi.a $(OVERLAY_LIBPATHS) \
++ -L$(PORTLIBS)/lib -lmbedcrypto -L$(LIBNX)/lib -lounce_core
++else
+ SDKLIBS := $(ROOT)/.research/vm-probe-libffi/stage/lib/libffi.a \
+  $(PORTLIBS)/lib/libmbedcrypto.a -L$(PORTLIBS)/lib -lSDL2 \
+  -L$(DEVKITPRO)/libnx/lib -lnx
++endif
+ OBJECTS := $(BUILD)/main.o $(BUILD)/install.o $(BUILD)/config.o $(BUILD)/clock_diagnostic.o $(BUILD)/log_tee.o $(BUILD)/native_registry.o
+ GRAPHICS_DEPS :=
+-ifeq ($(GRAPHICS_BACKEND),nouveau)
++ifeq ($(APP_MODE),switch2-probe)
++# A java.base-only registry has no graphics or native game libraries.
++ifneq ($(strip $(MINESWITCH_EXTRA_ARCHIVES)),)
++$(error Generate the headless registry with MINESWITCH_NATIVE_SPECS=none)
++endif
++else ifeq ($(GRAPHICS_BACKEND),nouveau)
+ OBJECTS += $(BUILD)/nouveau_topology.o
+ LDFLAGS += -Wl,--wrap=nouveau_getparam
+ SDKLIBS += -lglapi -ldrm_nouveau
+diff --git a/runtime/launcher/app_home.h b/runtime/launcher/app_home.h
+new file mode 100644
+--- /dev/null
++++ b/runtime/launcher/app_home.h
+@@ -0,0 +1,10 @@
++#ifndef MINESWITCH_APP_HOME_H
++#define MINESWITCH_APP_HOME_H
++
++#ifdef MINESWITCH_SWITCH2_PROBE
++#define MINESWITCH_APP_HOME "/switch/mineswitch2-probe"
++#else
++#define MINESWITCH_APP_HOME "/switch/mineswitch"
++#endif
++
++#endif
+diff --git a/runtime/launcher/install.c b/runtime/launcher/install.c
+--- a/runtime/launcher/install.c
++++ b/runtime/launcher/install.c
+@@ -14,7 +14,8 @@
+ #define RUNTIME_SOURCE "romfs:/jdk/"
+ #endif
+ #ifndef RUNTIME_TARGET
+-#define RUNTIME_TARGET "sdmc:/switch/mineswitch/runtime/"
++#include "app_home.h"
++#define RUNTIME_TARGET "sdmc:" MINESWITCH_APP_HOME "/runtime/"
+ #endif
+ #ifndef INSTALL_LOG_EVERY
+ #define INSTALL_LOG_EVERY 1
+diff --git a/runtime/launcher/main.c b/runtime/launcher/main.c
+--- a/runtime/launcher/main.c
++++ b/runtime/launcher/main.c
+@@ -1,4 +1,5 @@
+ #include "install.h"
++#include "app_home.h"
+ #include "config.h"
+ #include "clock_diagnostic.h"
+ #include "log_tee.h"
+@@ -160,9 +161,15 @@
+ }
+ #endif
+ static bool launch_graphics;
++#ifdef MINESWITCH_SWITCH2_PROBE
++static bool system_main=true;
++static char launch_class[256]="probe/Bootstrap";
++static const char* launch_classpath=MINESWITCH_APP_HOME "/bootstrap.jar";
++#else
+ static bool system_main;
+ static char launch_class[256]="HelloHorizon";
+ static const char* launch_classpath=".";
++#endif
+ static const char* launch_options_file;
+ static const char* launch_directory;
+ static int launch_argc;
+@@ -172,6 +179,22 @@
+ static Thread worker;
+ static const char* stages[]={"starting","installing runtime","creating Java VM","loading entry class",
+     "running Java application","destroying Java VM","completed","failed"};
++
++#ifdef MINESWITCH_SWITCH2_PROBE
++/* Keep the last stage even if this early runtime exits before returning to the UI. */
++static void record_probe(const char* stage_name, int status) {
++    const char* mode=strcmp(stage_name,"start")==0 ? "w" : "a";
++    FILE* report=fopen("sdmc:" MINESWITCH_APP_HOME "/native-result.txt",mode);
++    if (!report) {
++        fprintf(stderr,"Probe report: %s\n",strerror(errno));
++        return;
++    }
++    fprintf(report,"%s %d\n",stage_name,status);
++    fclose(report);
++}
++#else
++#define record_probe(stage_name,status) ((void)0)
++#endif
+ 
+ static bool java_exception(JNIEnv* env,const char* where) {
+     if (!(*env)->ExceptionCheck(env)) return false;
+@@ -255,13 +278,14 @@
+     if (!launcher_install_runtime()) return 10;
+ #endif
+     if (chdir("sdmc:/")!=0) { fprintf(stderr,"SD chdir: %s\n",strerror(errno)); return 11; }
+-    if (mkdir("/switch/mineswitch/tmp",0777)!=0 && errno!=EEXIST) return 12;
+-    if (chdir("/switch/mineswitch")!=0) return 15;
++    if (mkdir(MINESWITCH_APP_HOME "/tmp",0777)!=0 && errno!=EEXIST) return 12;
++    if (chdir(MINESWITCH_APP_HOME)!=0) return 15;
+     if (launch_directory && chdir(launch_directory)!=0) {
+         fprintf(stderr,"INSTANCE_DIRECTORY failed: %s\n",strerror(errno)); return 15;
+     }
+-    if (setenv("MINESWITCH_JAVA_HOME","/switch/mineswitch/runtime",1)!=0) return 13;
++    if (setenv("MINESWITCH_JAVA_HOME",MINESWITCH_APP_HOME "/runtime",1)!=0) return 13;
+     int registry=mineswitch_register_natives();
++    record_probe("native_registry",registry);
+     printf("NATIVE_REGISTRY result=%d\n",registry);
+     if (registry!=0) return 14;
+     size_t cp_size=strlen(launch_classpath)+sizeof("-Djava.class.path=");
+@@ -284,16 +308,18 @@
+         /* Heap-based compressed oops: 4-byte references, ~19% smaller live heap
+            (measured on the owner's world). Class pointers stay uncompressed until
+            the port can reserve class space at a fixed address. */
++        #ifndef MINESWITCH_SWITCH2_PROBE
+         {.optionString="-XX:+UseCompressedOops"},
+         {.optionString="-XX:-UseCompressedClassPointers"},
+-        {.optionString="-Djava.home=/switch/mineswitch/runtime"},
+-        {.optionString="-Djava.io.tmpdir=/switch/mineswitch/tmp"},
+-        {.optionString="-Duser.home=/switch/mineswitch"},
+-        {.optionString="-Duser.dir=/switch/mineswitch"},
++        #endif
++        {.optionString="-Djava.home=" MINESWITCH_APP_HOME "/runtime"},
++        {.optionString="-Djava.io.tmpdir=" MINESWITCH_APP_HOME "/tmp"},
++        {.optionString="-Duser.home=" MINESWITCH_APP_HOME},
++        {.optionString="-Duser.dir=" MINESWITCH_APP_HOME},
+         {.optionString="-Dfile.encoding=UTF-8"},
+         {.optionString="-Djdk.image.map.all=false"},
+         {.optionString="--add-modules=ALL-SYSTEM"},
+-        {.optionString="-XX:ErrorFile=/switch/mineswitch/hs_err_pid%p.log"},
++        {.optionString="-XX:ErrorFile=" MINESWITCH_APP_HOME "/hs_err_pid%p.log"},
+         {.optionString="-Xlog:gc=info,os+thread=info,gc+heap+coops=info"}
+     };
+     LauncherOptions extra={0};
+@@ -345,14 +371,14 @@
+ #endif
+     /* HOME launches have no NXLink stdout: keep GC pauses and code cache
+        warnings in a file the diagnostic NRO can fetch (--gc-log). */
+-    mkdir("/switch/mineswitch/logs",0777);
++    mkdir(MINESWITCH_APP_HOME "/logs",0777);
+     /* filecount=0 appends (no rename-based rotation, which Horizon cannot
+        replace); start over once the file grows past 8 MiB. */
+     struct stat gc_log;
+-    if (!stat("/switch/mineswitch/logs/jvm-gc.log",&gc_log) && gc_log.st_size>8*1024*1024)
+-        unlink("/switch/mineswitch/logs/jvm-gc.log");
++    if (!stat(MINESWITCH_APP_HOME "/logs/jvm-gc.log",&gc_log) && gc_log.st_size>8*1024*1024)
++        unlink(MINESWITCH_APP_HOME "/logs/jvm-gc.log");
+     combined[option_count++]=(JavaVMOption){.optionString=
+-        "-Xlog:gc=info,gc+cpu=info,codecache=warning:file=/switch/mineswitch/logs/jvm-gc.log:uptime,level,tags:filecount=0"};
++        "-Xlog:gc=info,gc+cpu=info,codecache=warning:file=" MINESWITCH_APP_HOME "/logs/jvm-gc.log:uptime,level,tags:filecount=0"};
+     char initial_heap[64];
+     if (heap_precommit) {
+         const char* maximum=NULL;
+@@ -381,7 +407,9 @@
+ #ifdef MINESWITCH_FRONTEND
+     report_native_memory("before_vm");
+ #endif
++    record_probe("create_vm_begin",0);
+     jint result=JNI_CreateJavaVM(&vm,(void**)&env,&arguments);
++    record_probe("create_vm_end",result);
+     free(combined); launcher_free_options(&extra); free(cp_option);
+     printf("JNI_CREATE_END result=%d vm=%p env=%p\n",result,(void*)vm,(void*)env);
+ #ifdef MINESWITCH_FRONTEND
+@@ -447,6 +475,7 @@
+                 printf("JAVA_MAIN_BEGIN class=%s class_bytes=%zu\n",launch_class,class_size);
+                 (*env)->CallStaticVoidMethod(env,test,main_method,args);
+                 if (java_exception(env,launch_class)) status=26;
++                record_probe("java_main_end",status);
+                 printf("JAVA_MAIN_END result=%d\n",status);
+                 (*env)->DeleteLocalRef(env,args);
+             }
+@@ -460,6 +489,7 @@
+     atomic_store(&stage,5);
+     printf("JNI_DESTROY_BEGIN\n");
+     jint destroyed=(*vm)->DestroyJavaVM(vm);
++    record_probe("destroy_vm_end",destroyed);
+     printf("JNI_DESTROY_END result=%d\n",destroyed);
+     if (destroyed!=JNI_OK && !status) status=27;
+     return status;
+@@ -476,6 +506,7 @@
+ }
+ int main(int argc,char** argv) {
+     g_argc=argc; g_argv=argv;
++    record_probe("start",0);
+ #ifdef MINESWITCH_GRAPHICS_NXVK
+     // Select the statically linked GL-over-Vulkan driver before SDL/GLFW starts.
+     // Maxwell uses the upstream NVK explicit opt-in for non-conformant hardware.
+@@ -697,7 +728,9 @@
+         printf("JVM_WORKER_NATIVE_EXIT result=0x%08x\n",exited);
+         if (R_SUCCEEDED(exited)) threadClose(&worker);
+         printf("MINESWITCH_JVM_END result=%d exit=process\n",atomic_load(&outcome));
++        record_probe("end",atomic_load(&outcome));
+     } else {
++        record_probe("interrupted_at_stage",atomic_load(&stage));
+         printf("MINESWITCH_JVM_END aborted=%d stage=%s exit=process\n",aborted,stages[atomic_load(&stage)]);
+     }
+     launcher_log_drain();

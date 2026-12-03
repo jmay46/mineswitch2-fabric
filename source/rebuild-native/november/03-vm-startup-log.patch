@@ -1,0 +1,91 @@
+diff --git a/runtime/launcher/log_tee.c b/runtime/launcher/log_tee.c
+--- a/runtime/launcher/log_tee.c
++++ b/runtime/launcher/log_tee.c
+@@ -8,6 +8,10 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <unistd.h>
++#ifdef MINESWITCH_SWITCH2_PROBE
++#include "app_home.h"
++#include <fcntl.h>
++#endif
+ 
+ #define QUEUE_SIZE (1024u*1024u)
+ static unsigned char queue[QUEUE_SIZE];
+@@ -19,6 +23,37 @@
+ static int network=-1;
+ static unsigned char pending[16384];
+ static size_t pending_at,pending_size;
++
++#ifdef MINESWITCH_SWITCH2_PROBE
++/* Mirror normal application output on the SD. Access is serialized by
++ * output_mutex after launcher_log_init. Use a separate file descriptor so
++ * failures here cannot call the stdout/stderr tee recursively. */
++static int startup_fd=-1;
++static size_t startup_bytes;
++#define STARTUP_LOG_LIMIT (1024u*1024u)
++
++static void startup_write(const char* bytes,size_t size) {
++    if (startup_fd<0 || size==0) return;
++    int saved_errno=errno;
++    size_t room=STARTUP_LOG_LIMIT-startup_bytes;
++    size_t left=size<room?size:room;
++    const bool full=left==room;
++    const bool flush=full || memchr(bytes,'\n',left)!=NULL;
++    while (left) {
++        ssize_t n=write(startup_fd,bytes,left);
++        if (n<0 && errno==EINTR) continue;
++        if (n<=0) break;
++        bytes+=(size_t)n;
++        left-=(size_t)n;
++        startup_bytes+=(size_t)n;
++    }
++    if (left || (flush && fsync(startup_fd)<0) || full) {
++        close(startup_fd);
++        startup_fd=-1;
++    }
++    errno=saved_errno;
++}
++#endif
+ 
+ /* A separate first-fault slot avoids taking output_mutex from a faulting VM
+  * thread, which might already own that lock. Only the main log pump formats
+@@ -151,6 +186,9 @@
+ 
+ static ssize_t write_tee(struct _reent* reent,void* fd,const char* bytes,size_t size,bool error) {
+     mutexLock(&output_mutex);
++#ifdef MINESWITCH_SWITCH2_PROBE
++    startup_write(bytes,size);
++#endif
+     (void)error;
+     const devoptab_t* original=saved_stdout;
+     if (console_enabled && original && original->write_r) original->write_r(reent,fd,bytes,size);
+@@ -175,6 +213,11 @@
+     tee_stderr.name="jvmstderr"; tee_stderr.write_r=write_stderr;
+     devoptab_list[STD_OUT]=&tee_stdout; devoptab_list[STD_ERR]=&tee_stderr;
+     setvbuf(stdout,NULL,_IONBF,0); setvbuf(stderr,NULL,_IONBF,0);
++#ifdef MINESWITCH_SWITCH2_PROBE
++    startup_fd=open("sdmc:" MINESWITCH_APP_HOME "/vm-startup.log",O_WRONLY|O_CREAT|O_TRUNC,0666);
++    if (startup_fd<0) fprintf(stderr,"Could not open vm-startup.log: %s\n",strerror(errno));
++    else printf("Switch 2 Java 21 Zero startup diagnostics (up to 1 MiB)\n");
++#endif
+     if (network>=0) {
+         struct timeval timeout={.tv_sec=0,.tv_usec=100000};
+         setsockopt(network,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+diff --git a/runtime/launcher/main.c b/runtime/launcher/main.c
+--- a/runtime/launcher/main.c
++++ b/runtime/launcher/main.c
+@@ -320,7 +320,13 @@
+         {.optionString="-Djdk.image.map.all=false"},
+         {.optionString="--add-modules=ALL-SYSTEM"},
+         {.optionString="-XX:ErrorFile=" MINESWITCH_APP_HOME "/hs_err_pid%p.log"},
++#ifdef MINESWITCH_SWITCH2_PROBE
++        /* These go through the normal stderr tee, including the SD log.
++         * Show the last completed VM phases and bootstrap class initializers. */
++        {.optionString="-Xlog:gc=info,gc+init=info,os+thread=debug,startuptime=info,class+path=info,class+init=info:stderr:uptime,level,tags"}
++#else
+         {.optionString="-Xlog:gc=info,os+thread=info,gc+heap+coops=info"}
++#endif
+     };
+     LauncherOptions extra={0};
+     if (launch_options_file && !launcher_read_options(launch_options_file,&extra)) { free(cp_option); return 17; }
